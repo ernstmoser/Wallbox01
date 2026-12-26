@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Simple EVSE Wallbox – Bluetooth-Steuerung</title>
+<meta name="theme-color" content="#0b8a5a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/192.png">
+<meta name="claude:search" content="Mobile Bedienoberfläche für eine Simple-EVSE-Wallbox: Modbus-RTU-Register per Bluetooth-Low-Energy-Modul lesen und schreiben. Funktion aus einer Liste wählen, Wert einstellen, Antwort mit Klartext sehen. Enthält Live-Übersicht, Schnellaktionen, Protokoll und Demo-Modus. Auch: Wallbox-Fernbedienung, Modbus-Terminal, Ladestrom einstellen.">
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#14201a;--mute:#5d6b63;--line:#dfe5e1;--acc:#0b8a5a;--acc-ink:#fff;--accbg:#e3f4ec;--warn:#b45309;--warnbg:#fdf0dc;--bad:#b42318;--badbg:#fde7e4;--blue:#1d5fb5;--bluebg:#e5eefb;--r:14px}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1411;--card:#17201b;--ink:#e8efeb;--mute:#93a39a;--line:#2a372f;--acc:#3ccf92;--acc-ink:#04221465;--accbg:#12301f;--warn:#f2b45a;--warnbg:#3a2a0e;--bad:#ff8a7d;--badbg:#3c1815;--blue:#7fb2ff;--bluebg:#16253d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:0 0 env(safe-area-inset-bottom)}
+main{max-width:680px;margin:0 auto;padding:12px 12px 90px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-height:44px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+@media(prefers-color-scheme:dark){button.pri{color:#04200f}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 2px 12px}
+h1{font-size:1.2rem;margin:0;line-height:1.2}
+h1 small{display:block;font-weight:400;color:var(--mute);font-size:.8rem;margin-top:2px}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:.85rem;white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:50%;background:#98a39d}
+.chip.on i{background:var(--acc)}.chip.demo i{background:var(--blue)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.card h2{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:0 0 10px;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 auto}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:.8rem;color:var(--mute)}
+input[type=number],select{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;width:100%}
+.note{font-size:.82rem;color:var(--mute);margin:8px 0 0}
+.note.warn{color:var(--warn);background:var(--warnbg);padding:8px 10px;border-radius:10px}
+</style>
+<header>
+  <h1>Simple EVSE Wallbox<small>Modbus-RTU über Bluetooth</small></h1>
+  <span class="chip" id="chip"><i></i><span id="chipt">Getrennt</span></span>
+</header>
+
+<section class="card" id="conn">
+  <h2>Verbindung</h2>
+  <div class="row">
+    <button class="pri" id="btnBT">Bluetooth verbinden</button>
+    <button id="btnDemo">Demo-Modus</button>
+    <button id="btnOff" hidden>Trennen</button>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <label class="f" style="max-width:140px">Slave-ID<input type="number" id="sid" min="1" max="247" value="1" inputmode="numeric"></label>
+    <span class="note" id="connNote" style="flex:3 1 200px;margin:0">9600 Baud, 8N1. Das BT-Modul muss BLE-fähig sein (z. B. HM-10, JDY-08, nRF-UART).</span>
+  </div>
+  <p class="note warn" id="btWarn" hidden></p>
+</section>
+
+<style>
+.hero{display:flex;align-items:center;gap:14px;padding:14px;border-radius:12px;background:var(--bg);border:1px solid var(--line);margin-bottom:10px}
+.hero .dot{width:16px;height:16px;border-radius:50%;background:#98a39d;flex:none}
+.hero.ok .dot{background:var(--acc)}.hero.info .dot{background:var(--blue)}.hero.warn .dot{background:var(--warn)}.hero.bad .dot{background:var(--bad)}
+.hero b{font-size:1.15rem;display:block}.hero span{color:var(--mute);font-size:.85rem}
+.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+@media(min-width:520px){.tiles{grid-template-columns:repeat(3,1fr)}}
+.tile{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.tile small{color:var(--mute);font-size:.75rem;display:block}
+.tile b{font-size:1.35rem;display:block;font-variant-numeric:tabular-nums}
+.tile em{font-style:normal;font-size:.75rem;color:var(--mute);display:block;min-height:1em}
+.sw{display:flex;align-items:center;gap:8px;font-size:.9rem}
+.sw input{width:20px;height:20px}
+</style>
+<section class="card" id="dash">
+  <h2>Live-Übersicht</h2>
+  <div class="hero" id="hero"><span class="dot"></span><div><b id="heroT">Keine Daten</b><span id="heroS">Verbinden und „Aktualisieren“ tippen</span></div></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="pri" id="btnRefresh" disabled>Aktualisieren</button>
+    <label class="sw" style="flex:0 0 auto"><input type="checkbox" id="auto" disabled> alle 3 s</label>
+  </div>
+  <p class="note" id="stamp"></p>
+</section>
+
+<style>
+.qa{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.qa button{padding:10px 6px;font-size:.9rem;line-height:1.2}
+.qa button small{display:block;color:var(--mute);font-weight:400;font-size:.72rem}
+.qa .stop{border-color:var(--bad);color:var(--bad)}
+</style>
+<section class="card" id="quick">
+  <h2>Schnellaktionen (Register 1004)</h2>
+  <div class="qa">
+    <button class="pri" data-q="0" disabled>Laden freigeben<small>Wert 0</small></button>
+    <button class="stop" data-q="1" disabled>Laden stoppen<small>Wert 1</small></button>
+    <button data-q="2" disabled>Neustart<small>Wert 2</small></button>
+  </div>
+</section>
+
+<style>
+.gd{margin-top:12px}
+.gd>summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer;min-height:52px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);font-weight:600}
+.gd>summary::-webkit-details-marker{display:none}
+.gd>summary::before{content:"";width:8px;height:8px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(-45deg);transition:transform .15s;flex:none}
+.gd[open]>summary::before{transform:rotate(45deg)}
+.gd>summary span{flex:1}
+.gd>summary em{font-style:normal;font-weight:400;font-size:.78rem;color:var(--mute)}
+.gd[open]>summary{border-color:var(--acc);margin-bottom:8px}
+.grp{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:16px 4px 8px;font-weight:600}
+.fn{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:8px;overflow:hidden}
+.fn.open{border-color:var(--acc)}
+.fn>button.head{all:unset;box-sizing:border-box;display:flex;gap:12px;align-items:center;width:100%;padding:12px 14px;min-height:56px;cursor:pointer}
+.fn>button.head:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.fn .reg{font-variant-numeric:tabular-nums;font-weight:700;font-size:.85rem;background:var(--accbg);color:var(--acc);border-radius:8px;padding:4px 8px;flex:none}
+.fn .ttl{flex:1;min-width:0}.fn .ttl b{display:block;font-weight:600}.fn .ttl span{font-size:.78rem;color:var(--mute)}
+.rw{font-size:.7rem;font-weight:700;padding:3px 7px;border-radius:6px;background:var(--bluebg);color:var(--blue);flex:none}
+.rw.w{background:var(--warnbg);color:var(--warn)}
+.fn .body{padding:0 14px 14px;border-top:1px solid var(--line)}
+.fn .body p{margin:10px 0;font-size:.88rem;color:var(--mute)}
+.meta{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.meta span{font-size:.75rem;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--mute)}
+.stp{display:flex;gap:8px}.stp button{width:52px;flex:none;font-size:1.3rem;padding:0}
+.stp input{text-align:center;font-size:1.2rem;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--acc);margin:10px 0 4px;min-height:28px}
+.bits label{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);font-size:.9rem}
+.bits input{width:22px;height:22px;flex:none;margin-top:1px}.bits small{display:block;color:var(--mute);font-size:.76rem}
+.acts{display:flex;gap:8px;margin-top:12px}.acts button{flex:1}
+.res{margin-top:12px;border-radius:12px;padding:12px 14px;background:var(--bg);border:1px solid var(--line)}
+.res small{color:var(--mute);font-size:.75rem;display:block}
+.res .big{font-size:1.9rem;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.res .sub{margin-top:2px}
+.res.ok{background:var(--accbg);border-color:var(--acc)}.res.err{background:var(--badbg);border-color:var(--bad)}
+.res.err .big{color:var(--bad);font-size:1.1rem}
+.vals{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.vals code{font:.78rem ui-monospace,Menlo,Consolas,monospace;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+</style>
+<div id="list"></div>
+
+<style>
+.log{font:.74rem/1.5 ui-monospace,Menlo,Consolas,monospace;max-height:260px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;word-break:break-all}
+.log .tx{color:var(--blue)}.log .rx{color:var(--acc)}.log .er{color:var(--bad)}.log .in{color:var(--mute)}
+details.card summary{cursor:pointer;font-weight:600;min-height:28px}
+</style>
+<details class="card" id="logbox" style="margin-top:16px">
+  <summary>Protokoll (gesendete / empfangene Bytes)</summary>
+  <div class="log" id="log" style="margin-top:10px"></div>
+  <div class="row" style="margin-top:8px"><button id="logCopy">Kopieren</button><button id="logClear">Leeren</button></div>
+</details>
+
+<p class="note" style="margin:16px 4px">Beim Schreiben wird jede Änderung anschließend zur Kontrolle zurückgelesen. Quelle der Registerbeschreibung: Tabelle „Simple EVSE WB – Befehle Modbus“.</p>
+</main>
+
+<style>
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:.9rem;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
+#toast.show{opacity:1}
+dialog{border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:var(--ink);max-width:min(420px,92vw);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog h3{margin:0 0 8px}dialog p{margin:0 0 14px;color:var(--mute)}
+dialog .acts{margin-top:0}
+</style>
+<div id="toast" role="status"></div>
+<style>
+#devlist{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:50vh;overflow:auto}
+#devlist button{text-align:left;padding:10px 12px;line-height:1.25}
+#devlist small{display:block;color:var(--mute)}
+</style>
+<dialog id="devdlg"><h3>Gerät wählen</h3><p>Gekoppelte Geräte (z. B. HC-05) und BLE-Module in der Nähe. Neue HC-05/HC-06 vorher in den Android-Bluetooth-Einstellungen koppeln (PIN meist 1234).</p><div id="devlist"></div><div class="acts"><button id="devScan">Neu suchen</button><button id="devNo">Abbrechen</button></div></dialog>
+<dialog id="dlg"><h3 id="dlgT">Bitte bestätigen</h3><p id="dlgP"></p><div class="acts"><button id="dlgNo">Abbrechen</button><button class="pri" id="dlgYes">Trotzdem senden</button></div></dialog>
+
+<script>
+"use strict";
+/* ---------- Register-Definition (aus der Excel-Tabelle) ---------- */
+const STATES={1:["State A","Kein Fahrzeug angeschlossen (Bereit)","info"],2:["State B","Fahrzeug verbunden, nicht ladebereit","info"],3:["State C","Fahrzeug lädt","ok"],4:["State D","Laden mit Belüftungsanforderung","warn"],5:["State E","Fehlerzustand","bad"],6:["State F","EVSE nicht verfügbar / gesperrt","warn"]};
+const CTRL={0:"Normalbetrieb – Laden freigegeben",1:"Laden gestoppt / EVSE gesperrt",2:"EVSE-Neustart (Soft-Reset)",4:"Bootloader-Modus (nur Firmware-Update)"};
+const AIN={0:"Deaktiviert",1:"Potentiometer",2:"Taster-Stufen",3:"0–5 V Eingang",4:"Modus 4"};
+const OPT=[[1,"EVSE beim Start deaktiviert","Nach Strom-Ein ist Laden gesperrt"],[2,"Taster für Stromwahl aktiv","Ampere per externem Taster umschaltbar"],[4,"Auto-Reset bei Fehler","Neustart nach Fehlerzustand"],[8,"RCD-Überwachung aktiv","Überwacht externen FI-Schutzschalter"],[16,"Dioden-Check deaktivieren","Nur zu Testzwecken – Sicherheitsfunktion!"]];
+const CABLE={13:"13 A",20:"20 A",32:"32 A",63:"63 A",70:"70 A"};
+const REGS=[
+ {r:1000,n:"Konfigurierter Ladestrom",rw:"RW",k:"num",u:"A",min:6,max:80,def:16,g:"s",d:"Maximaler Ladestrom (abhängig von PP-Widerstand / Hardware-Limit)."},
+ {r:1001,n:"Aktueller Ladestrom (Ist)",rw:"R",k:"num",u:"A",min:0,max:80,g:"s",d:"Tatsächlich vom EVSE freigegebener Strom an das Fahrzeug."},
+ {r:1002,n:"Fahrzeugstatus",rw:"R",k:"state",min:1,max:6,g:"s",d:"IEC-61851-Status A–F als Code 1–6."},
+ {r:1003,n:"Kabel-Codierung (PP-Limit)",rw:"R",k:"num",u:"A",g:"s",d:"Erkannte Strombelastbarkeit des Typ-2-Kabels (13, 20, 32, 63, 70 A)."},
+ {r:1004,n:"Steuerung / Ladefreigabe",rw:"RW",k:"ctrl",min:0,max:4,def:0,g:"s",d:"Laden freigeben (0), stoppen (1), EVSE neu starten (2) oder Bootloader (4)."},
+ {r:1005,n:"Firmware-Version",rw:"R",k:"num",g:"s",d:"Installierte Firmware-Revision der Platine."},
+ {r:1006,n:"Status-Bits / Fehlerflags",rw:"R",k:"bits16",min:0,max:65535,g:"s",d:"Detaillierte Status- und Fehlerbits (Relais, Dioden-Check, RCD …). 0 = kein Fehler."},
+ {r:2000,n:"Standard-Ladestrom (Boot)",rw:"RW",k:"num",u:"A",min:6,max:80,def:16,g:"c",d:"Stromwert, der nach Neustart / Stromausfall automatisch geladen wird."},
+ {r:2001,n:"Modbus-Adresse (Slave-ID)",rw:"RW",k:"num",min:1,max:247,def:1,g:"c",d:"Geräteadresse der Platine. Änderung wird erst nach Neustart aktiv."},
+ {r:2002,n:"Minimaler Ladestrom",rw:"RW",k:"num",u:"A",min:5,max:16,def:6,g:"c",d:"Untergrenze für den einstellbaren Ladestrom (IEC 61851: 6 A)."},
+ {r:2003,n:"Analogeingang / Taster-Modus",rw:"RW",k:"ain",min:0,max:4,def:0,g:"c",d:"Konfiguration des Analogeingangs."},
+ {r:2004,n:"Sharing- / Lastmanagement-Mode",rw:"RW",k:"num",min:0,max:2,def:0,g:"c",d:"Verhalten bei Master/Slave-Lastmanagement oder externer Strombegrenzung (0–2)."},
+ {r:2005,n:"Optionen (Konfigurations-Bits)",rw:"RW",k:"opt",min:0,max:31,def:0,g:"c",d:"Bitmaske: gewünschte Optionen ankreuzen, Werte werden addiert."},
+ {r:2006,n:"Maximaler Hardware-Strom",rw:"RW",k:"num",u:"A",min:6,max:80,def:32,g:"c",d:"Absolutes Limit der Wallbox (z. B. 16 A bei 11 kW, 32 A bei 22 kW)."},
+ {r:2007,n:"Fehler-Wartezeit / Retry",rw:"RW",k:"num",u:"s",min:0,max:255,def:60,g:"c",d:"Wartezeit nach einem Fehler, bevor erneut geladen wird."}
+];
+const REG=Object.fromEntries(REGS.map(x=>[x.r,x]));
+const EXC={1:"Funktion nicht unterstützt",2:"Registeradresse ungültig / nur lesbar",3:"Wert ungültig",4:"Gerätefehler"};
+
+/* ---------- Hilfsfunktionen ---------- */
+const $=s=>document.querySelector(s);
+const hx=b=>[...b].map(x=>x.toString(16).padStart(2,"0").toUpperCase()).join(" ");
+const h4=n=>"0x"+n.toString(16).toUpperCase().padStart(4,"0");
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function crc16(b){let c=0xFFFF;for(const x of b){c^=x;for(let i=0;i<8;i++)c=(c&1)?(c>>1)^0xA001:c>>1}return c}
+function frame(a){const c=crc16(a);return Uint8Array.from([...a,c&255,c>>8])}
+const slave=()=>Math.max(1,Math.min(247,parseInt($("#sid").value)||1));
+const reqRead=(a,n)=>frame([slave(),3,a>>8,a&255,n>>8,n&255]);
+const reqWrite=(a,v)=>frame([slave(),6,a>>8,a&255,v>>8,v&255]);
+let toastT;function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove("show"),2600)}
+function log(cls,t){const e=$("#log"),d=document.createElement("div");d.className=cls;d.textContent=new Date().toLocaleTimeString("de-DE")+"  "+t;e.appendChild(d);while(e.children.length>300)e.firstChild.remove();e.scrollTop=e.scrollHeight}
+
+/* ---------- Dekodierung der Werte ---------- */
+function decode(r,v){
+  const R=REG[r];
+  switch(R.k){
+    case"state":{const s=STATES[v];return s?{big:s[0],sub:s[1],tone:s[2]}:{big:String(v),sub:"Unbekannter Statuscode",tone:"warn"}}
+    case"ctrl":return{big:String(v),sub:CTRL[v]||"Unbekannter Steuerwert",tone:v===0?"ok":v===1?"warn":"info"};
+    case"ain":return{big:String(v),sub:AIN[v]||"Unbekannter Modus"};
+    case"opt":{const on=OPT.filter(o=>v&o[0]).map(o=>o[1]);return{big:String(v),sub:on.length?on.join(" · "):"Keine Option aktiv"}}
+    case"bits16":{const on=[];for(let i=0;i<16;i++)if(v>>i&1)on.push(i);return{big:String(v),sub:v===0?"Kein Fehler":"Gesetzte Bits: "+on.join(", ")+" (Bedeutung nicht in der Tabelle)",tone:v===0?"ok":"warn"}}
+  }
+  if(r===1003)return{big:v+" A",sub:CABLE[v]?"Kabel erkannt":"Ungewöhnlicher PP-Wert"};
+  if(r===1005)return{big:String(v),sub:"Firmware-Revision"};
+  if(r===1001)return{big:v+" A",sub:v===0?"Keine Freigabe an das Fahrzeug":"Strom wird freigegeben"};
+  if(r===2001)return{big:String(v),sub:"Modbus-Slave-ID"};
+  if(r===2004)return{big:String(v),sub:"Lastmanagement-Modus "+v};
+  return{big:v+(R.u?" "+R.u:""),sub:""};
+}
+
+/* ---------- Verbindung / Transport ---------- */
+let link=null,busy=Promise.resolve();
+const err=m=>Object.assign(new Error(m),{modbus:true});
+function parse(resp,req){
+  if(resp.length<5)throw err("Antwort zu kurz");
+  const crc=resp[resp.length-2]|resp[resp.length-1]<<8;
+  if(crc16(resp.slice(0,-2))!==crc)throw err("CRC-Fehler in der Antwort");
+  if(resp[0]!==req[0])throw err("Antwort von Slave-ID "+resp[0]+" statt "+req[0]);
+  if(resp[1]&0x80)throw err("Gerät meldet: "+(EXC[resp[2]]||"Fehlercode "+resp[2]));
+  if(resp[1]===3){const v=[];for(let i=0;i<resp[2];i+=2)v.push(resp[3+i]<<8|resp[4+i]);return v}
+  if(resp[1]===6)return[resp[4]<<8|resp[5]];
+  throw err("Unerwartete Funktion "+resp[1]);
+}
+function transact(req){
+  const run=async()=>{
+    if(!link)throw err("Nicht verbunden");
+    log("tx","TX  "+hx(req));
+    try{const resp=await link.send(req);log("rx","RX  "+hx(resp));return parse(resp,req)}
+    catch(e){log("er","FEHLER  "+e.message);throw e}
+  };
+  const p=busy.then(run,run);busy=p.catch(()=>{});return p;
+}
+const readRegs=(a,n)=>transact(reqRead(a,n));
+const writeReg=(a,v)=>transact(reqWrite(a,v));
+
+/* BLE-UART (HM-10 FFE0/FFE1, Nordic UART, ISSC u. a.) */
+const SERVICES=[0xFFE0,0xFFF0,0xFFE5,0xFFD0,"6e400001-b5a3-f393-e0a9-e50e24dcca9e","49535343-fe7d-4ae5-8fa9-9fafd205e455"];
+async function openBLE(){
+  if(!navigator.bluetooth)throw err("Web Bluetooth wird hier nicht unterstützt. Bitte Chrome auf Android (oder Desktop-Chrome) verwenden und die Seite direkt öffnen.");
+  const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+  const srv=await dev.gatt.connect();
+  let rx=null,tx=null;
+  for(const s of await srv.getPrimaryServices()){
+    rx=tx=null;
+    for(const c of await s.getCharacteristics()){const p=c.properties;if(!rx&&(p.notify||p.indicate))rx=c;if(!tx&&(p.writeWithoutResponse||p.write))tx=c}
+    if(rx&&tx)break;
+  }
+  if(!rx||!tx)throw err("Kein serieller BLE-Dienst gefunden. Klassische Module (HC-05/HC-06) funktionieren nur über eine Bluetooth-Terminal-App.");
+  let buf=[],waiter=null;
+  const need=b=>{if(b.length<2)return 0;if(b[1]&0x80)return 5;if(b[1]===3)return b.length>2?5+b[2]:0;if(b[1]===6)return 8;return 0};
+  const check=()=>{if(!waiter)return;const n=need(buf);if(n&&buf.length>=n){const f=Uint8Array.from(buf.slice(0,n));buf=[];waiter(f)}};
+  await rx.startNotifications();
+  rx.addEventListener("characteristicvaluechanged",e=>{buf.push(...new Uint8Array(e.target.value.buffer));check()});
+  dev.addEventListener("gattserverdisconnected",()=>{if(link&&link.dev===dev){setLink(null);toast("Bluetooth-Verbindung getrennt")}});
+  return{name:dev.name||"BLE-Gerät",dev,
+    close(){try{dev.gatt.disconnect()}catch(e){}},
+    send(req){return new Promise(async(res,rej)=>{
+      buf=[];
+      const t=setTimeout(()=>{waiter=null;rej(err("Keine Antwort (Timeout)"+(buf.length?" – Teilantwort: "+hx(buf):"")))},1800);
+      waiter=f=>{clearTimeout(t);waiter=null;res(f)};
+      try{for(let i=0;i<req.length;i+=20){const part=req.slice(i,i+20);if(tx.properties.writeWithoutResponse)await tx.writeValueWithoutResponse(part);else await tx.writeValue(part)}}
+      catch(e){clearTimeout(t);waiter=null;rej(err("Senden fehlgeschlagen: "+e.message))}
+    })}};
+}
+
+/* Native Android-Brücke (APK): Byte-Kanal zu HC-05/HC-06 (SPP) und BLE */
+const NB=window.AndroidBT||null,nat={};
+window.onBtEvent=e=>{const f=nat[e.t];if(f)f(e)};
+if(NB)$("#connNote").textContent="HC-05/HC-06 (vorher koppeln) und BLE-Module (HM-10 …) werden unterstützt. 9600 Baud, 8N1.";
+function pickDevice(){return new Promise(res=>{
+  const d=$("#devdlg"),L=$("#devlist"),seen=new Set();L.innerHTML="";
+  const end=v=>{nat.scan=null;NB.scan(false);if(d.open)d.close();res(v)};
+  const add=(n,a,ble,tag)=>{if(seen.has(a))return;seen.add(a);const b=document.createElement("button");b.textContent=n||"(ohne Namen)";const sm=document.createElement("small");sm.textContent=a+" · "+tag;b.appendChild(sm);b.onclick=()=>end({a,ble,n:n||a});L.appendChild(b)};
+  try{JSON.parse(NB.paired()).forEach(x=>add(x.n,x.a,x.ble,x.ble?"BLE (gekoppelt)":"gekoppelt"))}catch(e){}
+  nat.scan=e=>add(e.n,e.a,true,"BLE "+e.r+" dBm");
+  $("#devScan").onclick=()=>NB.scan(true);$("#devNo").onclick=()=>end(null);d.oncancel=()=>end(null);
+  d.showModal();NB.scan(true)})}
+const needLen=b=>{if(b.length<2)return 0;if(b[1]&0x80)return 5;if(b[1]===3)return b.length>2?5+b[2]:0;if(b[1]===6)return 8;return 0};
+async function openNative(){
+  const p=await new Promise(r=>{nat.perm=r;NB.init()});
+  if(!p.ok)throw err("Bluetooth-Berechtigung fehlt. In den Android-Einstellungen der App „Geräte in der Nähe“ erlauben.");
+  if(!p.bt)throw err("Bluetooth ist am Handy ausgeschaltet. Bitte einschalten.");
+  const dv=await pickDevice();if(!dv)return null;
+  toast("Verbinde mit "+dv.n+" …");
+  await new Promise((res,rej)=>{const t=setTimeout(()=>rej(err("Verbindung fehlgeschlagen (Timeout)")),15000);
+    nat.conn=e=>{clearTimeout(t);e.ok?res():rej(err("Verbindung fehlgeschlagen"+(e.m?": "+e.m:"")))};NB.connect(dv.a,dv.ble)});
+  let buf=[],waiter=null;
+  const check=()=>{if(!waiter)return;const n=needLen(buf);if(n&&buf.length>=n){const f=Uint8Array.from(buf.slice(0,n));buf=[];waiter(f)}};
+  nat.data=e=>{for(let i=0;i<e.h.length;i+=2)buf.push(parseInt(e.h.substr(i,2),16));check()};
+  nat.disc=()=>{if(link&&link.native){setLink(null);toast("Bluetooth-Verbindung getrennt")}};
+  return{name:dv.n,native:true,close(){NB.disconnect()},
+    send(req){return new Promise((res,rej)=>{
+      buf=[];
+      const t=setTimeout(()=>{waiter=null;rej(err("Keine Antwort (Timeout)"+(buf.length?" – Teilantwort: "+hx(buf):"")))},1800);
+      waiter=f=>{clearTimeout(t);waiter=null;res(f)};
+      NB.write(hx(req).replace(/ /g,""));
+    })}};
+}
+
+/* Demo-Wallbox (simuliert die Platine inkl. CRC) */
+function openDemo(){
+  const m={1000:16,1001:11,1002:3,1003:32,1004:0,1005:14,1006:0,2000:16,2001:1,2002:6,2003:0,2004:0,2005:8,2006:32,2007:60};
+  let sid=1;const ro=[1001,1002,1003,1005,1006];
+  const upd=()=>{if(m[1004]===1){m[1002]=6;m[1001]=0}else{m[1002]=3;m[1001]=Math.min(m[1000],m[1003])}};
+  const ex=(q,c)=>frame([q[0],q[1]|0x80,c]);
+  return{name:"Demo",close(){},
+    async send(q){
+      await sleep(120+Math.random()*180);
+      if(q.length<8||crc16(q.slice(0,-2))!==(q[6]|q[7]<<8))throw err("Demo: ungültiger Request");
+      if(q[0]!==sid)throw err("Keine Antwort (Timeout) – Slave-ID passt nicht");
+      const a=q[2]<<8|q[3],v=q[4]<<8|q[5];
+      if(q[1]===3){const o=[sid,3,v*2];for(let i=0;i<v;i++){if(!(a+i in m))return ex(q,2);const x=m[a+i];o.push(x>>8,x&255)}return frame(o)}
+      if(q[1]===6){
+        if(!(a in m)||ro.includes(a))return ex(q,2);
+        const R=REG[a];if(v<R.min||v>R.max||(a===1004&&v===3))return ex(q,3);
+        if(a===1004&&v===2){m[1004]=0;sid=m[2001];upd();return frame([...q.slice(0,6)])}
+        if(a===1004&&v===4)return frame([...q.slice(0,6)]);
+        m[a]=v;upd();return frame([...q.slice(0,6)]);
+      }
+      return ex(q,1);
+    }};
+}
+
+function setLink(l){
+  link=l;
+  const on=!!l;
+  $("#chip").className="chip"+(on?(l.name==="Demo"?" demo":" on"):"");
+  $("#chipt").textContent=on?(l.name==="Demo"?"Demo-Modus":"Verbunden: "+l.name):"Getrennt";
+  $("#btnOff").hidden=!on;$("#btnBT").hidden=on;$("#btnDemo").hidden=on;
+  $("#btnRefresh").disabled=!on;$("#auto").disabled=!on;
+  document.querySelectorAll("[data-q],.needs-link").forEach(b=>b.disabled=!on);
+  if(!on){$("#auto").checked=false;stopAuto()}else refresh();
+}
+$("#btnBT").onclick=async()=>{
+  const w=$("#btWarn");w.hidden=true;
+  try{const l=NB?await openNative():await openBLE();if(l)setLink(l)}
+  catch(e){if(e.name==="NotFoundError")return;w.textContent=e.name==="SecurityError"?"Bluetooth ist in dieser Einbettung gesperrt. Die Seite als Datei öffnen (Download) oder direkt in Chrome aufrufen – oder den Demo-Modus nutzen.":e.message;w.hidden=false}
+};
+$("#btnDemo").onclick=()=>{$("#btWarn").hidden=true;setLink(openDemo())};
+$("#btnOff").onclick=()=>{link&&link.close();setLink(null)};
+if(!navigator.bluetooth&&!NB){const w=$("#btWarn");w.textContent="Dieser Browser unterstützt kein Web Bluetooth (iPhone/Safari: nicht möglich). Auf Android Chrome verwenden – oder den Demo-Modus ausprobieren.";w.hidden=false}
+
+/* ---------- Live-Übersicht ---------- */
+const TILES=[[1000,"Soll-Strom"],[1001,"Ist-Strom"],[1003,"Kabel"],[1004,"Freigabe"],[1005,"Firmware"],[1006,"Fehlerflags"]];
+$("#tiles").innerHTML=TILES.map(t=>`<div class="tile"><small>${t[1]}</small><b id="t${t[0]}">–</b><em id="e${t[0]}"></em></div>`).join("");
+const last={};
+function paintDash(vals){
+  Object.assign(last,vals);
+  for(const[r]of TILES)if(r in vals){const d=decode(r,vals[r]);$("#t"+r).textContent=d.big;$("#e"+r).textContent=r===1004||r===1006?d.sub:""}
+  if(1002 in vals){const d=decode(1002,vals[1002]);$("#hero").className="hero "+(d.tone||"");$("#heroT").textContent=d.big+" – "+d.sub;$("#heroS").textContent="Fahrzeugstatus (Register 1002)"}
+  $("#stamp").textContent="Aktualisiert "+new Date().toLocaleTimeString("de-DE");
+}
+async function refresh(){
+  if(!link)return;
+  try{const v=await readRegs(1000,7);paintDash(Object.fromEntries(v.map((x,i)=>[1000+i,x])))}
+  catch(e){
+    if(!/Gerät meldet/.test(e.message)){$("#stamp").textContent="Fehler: "+e.message;return}
+    try{const o={};for(let r=1000;r<=1006;r++)o[r]=(await readRegs(r,1))[0];paintDash(o)}catch(e2){$("#stamp").textContent="Fehler: "+e2.message}
+  }
+}
+let autoT=null;function stopAuto(){clearInterval(autoT);autoT=null}
+$("#btnRefresh").onclick=refresh;
+$("#auto").onchange=e=>{stopAuto();if(e.target.checked)autoT=setInterval(()=>{if(!document.hidden)refresh()},3000)};
+
+/* ---------- Bestätigungsdialog ---------- */
+function confirmBox(title,text){return new Promise(res=>{
+  $("#dlgT").textContent=title;$("#dlgP").textContent=text;const d=$("#dlg");
+  const done=v=>{d.close();res(v)};$("#dlgYes").onclick=()=>done(true);$("#dlgNo").onclick=()=>done(false);d.oncancel=()=>res(false);d.showModal()})}
+function risk(r,v){
+  if(r===1004&&v===4)return["Bootloader aktivieren?","Nur für Firmware-Updates. Die Wallbox arbeitet danach nicht mehr normal, bis sie neu gestartet wird."];
+  if(r===1004&&v===2)return["EVSE neu starten?","Der Mikrocontroller startet neu. Ein laufender Ladevorgang wird unterbrochen."];
+  if(r===2005&&(v&16))return["Dioden-Check deaktivieren?","Das ist eine Sicherheitsfunktion – nur zu Testzwecken abschalten."];
+  if(r===2001)return["Slave-ID ändern?","Die neue ID gilt erst nach einem Neustart. Danach muss oben die Slave-ID angepasst werden."];
+  if(r===2006)return["Hardware-Limit ändern?","Der Wert darf die Auslegung von Zuleitung, Absicherung und Kabel nicht überschreiten."];
+  return null;
+}
+
+/* ---------- Funktionsliste ---------- */
+let openReg=null;
+function buildList(){
+  let h="";
+  for(const[g,title]of[["s","Betrieb & Status"],["c","Konfiguration"]]){
+    const items=REGS.filter(x=>x.g===g);
+    h+=`<details class="gd"><summary><span>${title}</span><em>${items.length} Funktionen</em></summary>`;
+    for(const R of items)
+      h+=`<div class="fn" id="fn${R.r}"><button class="head" data-open="${R.r}" aria-expanded="false"><span class="reg">${R.r}</span><span class="ttl"><b>${R.n}</b><span>${h4(R.r)}${R.u?" · "+R.u:""}</span></span><span class="rw ${R.rw==="RW"?"w":""}">${R.rw==="RW"?"R / W":"R"}</span></button><div class="body" hidden></div></div>`;
+    h+="</details>";
+  }
+  $("#list").innerHTML=h;
+}
+buildList();
+$("#list").addEventListener("click",e=>{const b=e.target.closest("[data-open]");if(b)toggle(+b.dataset.open)});
+function toggle(r){
+  const was=openReg;
+  if(was!==null){const o=$("#fn"+was);o.classList.remove("open");o.querySelector(".body").hidden=true;o.querySelector(".head").setAttribute("aria-expanded","false")}
+  if(was===r){openReg=null;return}
+  openReg=r;const el=$("#fn"+r);el.classList.add("open");el.querySelector(".head").setAttribute("aria-expanded","true");
+  const body=el.querySelector(".body");body.hidden=false;body.innerHTML=detailHTML(REG[r]);wire(REG[r],body);
+  el.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function rangeTxt(R){return R.k==="state"?"1 – 6":R.k==="bits16"?"0 – 65535":R.min!==undefined?`${R.min} – ${R.max}${R.u?" "+R.u:""}`:"Ganzzahl"}
+function detailHTML(R){
+  const w=R.rw==="RW",v=last[R.r]!==undefined?last[R.r]:(R.def!==undefined?R.def:R.min||0);
+  let ctl="";
+  if(w){
+    if(R.k==="num")ctl=`<div class="stp"><button type="button" data-st="-1" aria-label="weniger">−</button><input type="number" id="wv" min="${R.min}" max="${R.max}" value="${v}" inputmode="numeric"><button type="button" data-st="1" aria-label="mehr">+</button></div><input type="range" id="wr" min="${R.min}" max="${R.max}" value="${v}" aria-label="Wert"><div class="note" style="margin:0">Bereich ${rangeTxt(R)}</div>`;
+    else if(R.k==="ctrl")ctl=`<select id="wv">${[0,1,2,4].map(x=>`<option value="${x}"${x===(last[1004]>=0&&[0,1,2,4].includes(last[1004])?last[1004]:0)?" selected":""}>${x} – ${CTRL[x]}</option>`).join("")}</select>`;
+    else if(R.k==="ain")ctl=`<select id="wv">${[0,1,2,3,4].map(x=>`<option value="${x}"${x===v?" selected":""}>${x} – ${AIN[x]}</option>`).join("")}</select>`;
+    else if(R.k==="opt")ctl=`<div class="bits">${OPT.map(o=>`<label><input type="checkbox" class="ob" value="${o[0]}"${v&o[0]?" checked":""}><span>${o[1]}<small>Bit ${Math.log2(o[0])} · Wert ${o[0]} – ${o[2]}</small></span></label>`).join("")}</div><div class="note" id="osum" style="margin:6px 0 0"></div>`;
+  }
+  return `<p>${R.d}</p><div class="meta"><span>Hex ${h4(R.r)}</span><span>${w?"lesen &amp; schreiben":"nur lesen"}</span><span>${rangeTxt(R)}</span></div>${ctl}<div class="acts"><button class="needs-link" data-do="read" ${link?"":"disabled"}>Lesen</button>${w?`<button class="pri needs-link" data-do="write" ${link?"":"disabled"}>Schreiben</button>`:""}</div><div class="res" id="res" hidden></div>`;
+}
+function wire(R,body){
+  const nv=body.querySelector("#wv"),rg=body.querySelector("#wr");
+  if(R.k==="num"&&nv){
+    const clamp=x=>Math.max(R.min,Math.min(R.max,isNaN(x)?R.min:x));
+    nv.oninput=()=>{rg.value=clamp(+nv.value)};rg.oninput=()=>{nv.value=rg.value};
+    nv.onchange=()=>{nv.value=clamp(+nv.value);rg.value=nv.value};
+    body.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{nv.value=clamp((+nv.value)+(+b.dataset.st));rg.value=nv.value});
+  }
+  const sum=()=>{const s=$("#osum");if(s)s.textContent="Summe: "+optVal(body)};
+  body.querySelectorAll(".ob").forEach(c=>c.onchange=sum);sum();
+  body.querySelector('[data-do="read"]').onclick=()=>doRead(R);
+  const wb=body.querySelector('[data-do="write"]');if(wb)wb.onclick=()=>doWrite(R,wval(R,body));
+}
+const optVal=b=>[...b.querySelectorAll(".ob:checked")].reduce((s,c)=>s+ +c.value,0);
+function wval(R,body){if(R.k==="opt")return optVal(body);return Math.round(+body.querySelector("#wv").value)}
+
+function showRes(R,html,cls){const e=$("#fn"+R.r+" #res");if(!e)return;e.hidden=false;e.className="res "+(cls||"");e.innerHTML=html}
+function resOK(R,v,label){
+  const d=decode(R.r,v),bin=(R.k==="opt"||R.k==="bits16"||R.k==="ctrl")?`<code>bin ${v.toString(2).padStart(R.k==="bits16"?16:5,"0")}</code>`:"";
+  showRes(R,`<small>${label} · ${new Date().toLocaleTimeString("de-DE")}</small><div class="big">${d.big}</div>${d.sub?`<div class="sub">${d.sub}</div>`:""}<div class="vals"><code>dez ${v}</code><code>hex ${h4(v)}</code>${bin}</div>`,"ok");
+}
+async function doRead(R){
+  showRes(R,"<small>Lese …</small>","");
+  try{const v=(await readRegs(R.r,1))[0];last[R.r]=v;resOK(R,v,"Gelesener Wert");syncCtl(R,v)}
+  catch(e){showRes(R,`<small>Lesen fehlgeschlagen</small><div class="big">${esc(e.message)}</div>`,"err")}
+}
+function syncCtl(R,v){
+  const b=$("#fn"+R.r+" .body");if(!b||R.rw!=="RW")return;
+  const nv=b.querySelector("#wv"),rg=b.querySelector("#wr");
+  if(R.k==="opt")b.querySelectorAll(".ob").forEach(c=>c.checked=!!(v&+c.value));
+  else if(nv&&nv.tagName==="SELECT"){if([...nv.options].some(o=>+o.value===v))nv.value=v}
+  else if(nv){nv.value=v;if(rg)rg.value=v}
+  const s=$("#osum");if(s)s.textContent="Summe: "+optVal(b);
+}
+const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+async function doWrite(R,v,quiet){
+  if(R.min!==undefined&&(v<R.min||v>R.max)){if(!quiet)showRes(R,`<small>Nicht gesendet</small><div class="big">Wert ${v} außerhalb ${R.min} – ${R.max}</div>`,"err");else toast("Wert außerhalb des Bereichs");return false}
+  const k=risk(R.r,v);if(k&&!(await confirmBox(k[0],k[1])))return false;
+  if(!quiet)showRes(R,"<small>Schreibe …</small>","");
+  try{
+    const echo=(await writeReg(R.r,v))[0];
+    if(echo!==v)throw err("Echo weicht ab: gesendet "+v+", empfangen "+echo);
+    if(R.r===1004&&(v===2||v===4)){last[1004]=0;if(!quiet)showRes(R,`<small>Befehl gesendet</small><div class="big">${v===2?"Neustart ausgelöst":"Bootloader-Befehl gesendet"}</div><div class="sub">Gerät bestätigt den Befehl.</div>`,"ok");toast(v===2?"Neustart ausgelöst":"Bootloader-Befehl gesendet");return true}
+    let rb;try{rb=(await readRegs(R.r,1))[0]}catch(e){rb=v}
+    last[R.r]=rb;if(!quiet)resOK(R,rb,"Geschrieben ✓ · zurückgelesen");
+    toast(R.n+": "+decode(R.r,rb).big);
+    if(R.g==="s")refresh();
+    return true;
+  }catch(e){if(!quiet)showRes(R,`<small>Schreiben fehlgeschlagen</small><div class="big">${esc(e.message)}</div>`,"err");else toast("Fehler: "+e.message);return false}
+}
+
+/* Schnellaktionen */
+document.querySelectorAll("[data-q]").forEach(b=>b.onclick=async()=>{
+  const v=+b.dataset.q,ok=await doWrite(REG[1004],v,true);
+  if(ok&&v===2){setTimeout(refresh,2500)}
+});
+
+setLink(null);
+if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){try{navigator.serviceWorker.register("sw.js").catch(()=>{})}catch(e){}}
+</script>
+</body>
+</html>

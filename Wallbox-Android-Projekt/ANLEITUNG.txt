@@ -1,0 +1,29 @@
+WALLBOX-APP FUER ANDROID - APK AUTOMATISCH BAUEN LASSEN (kostenlos, ca. 10 Min.)
+
+Hier ist der komplette Android-Quellcode. GitHub baut daraus die fertige APK,
+du brauchst weder Android Studio noch einen PC mit Entwicklerwerkzeugen.
+
+1. Zip auf dem PC entpacken. Konto auf github.com anlegen (kostenlos).
+2. Neues Repository anlegen: "New repository" -> Name "wallbox" -> Create.
+3. "uploading an existing file" waehlen und den GESAMTEN Inhalt des entpackten
+   Ordners per Drag & Drop hineinziehen (Ordner app, Dateien build.gradle,
+   settings.gradle, gradle.properties). -> "Commit changes".
+4. Der Ordner ".github" ist ein versteckter Ordner und wird oft nicht mitgezogen.
+   Dann: "Add file" -> "Create new file", als Name eingeben
+        .github/workflows/build-apk.yml
+   und den Inhalt der Datei build-apk.yml (liegt im Zip) hineinkopieren -> Commit.
+5. Reiter "Actions" oeffnen. Der Lauf "APK bauen" startet automatisch
+   (oder: Workflow waehlen -> "Run workflow"). Dauer ca. 3-5 Minuten.
+6. Gruenen Lauf anklicken -> unten bei "Artifacts" auf "Wallbox-APK" tippen
+   (Zip herunterladen, darin liegt app-debug.apk).
+7. APK aufs Handy kopieren und antippen. Android fragt einmalig nach
+   "Installation aus unbekannten Quellen" -> erlauben.
+
+BLUETOOTH
+- HC-05/HC-06: zuerst in den Android-Bluetooth-Einstellungen koppeln (PIN meist 1234),
+  dann in der App "Bluetooth verbinden" und das Geraet waehlen.
+- BLE-Module (HM-10, JDY-08 ...): werden in der App gesucht und direkt gewaehlt.
+- Beim ersten Start "Geraete in der Naehe" erlauben.
+- Demo-Modus zum Ausprobieren ohne Wallbox.
+
+Schlaegt der Bau fehl: Im Actions-Lauf die rote Zeile kopieren und mir schicken.
